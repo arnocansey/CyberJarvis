@@ -328,3 +328,25 @@ body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(56, 225, 255, 0.25); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(56, 225, 255, 0.45); }
+
+/* ---------- incident mode ---------- */
+.app.incident { --cyan: #ff6b6b; --glow: rgba(255, 77, 94, 0.55); --border: rgba(255, 77, 94, 0.35); }
+.app.incident .bg-grid { opacity: 0.35; }
+.app.incident .topbar { border-bottom-color: rgba(255, 77, 94, 0.35); box-shadow: 0 0 24px rgba(255, 77, 94, 0.15); }
+.app.incident .radar.alert .radar-sweep { background: conic-gradient(from 0deg, transparent, rgba(255, 77, 94, 0.5), transparent); }
+
+/* ---------- security timeline ---------- */
+ul.timeline { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
+ul.timeline li { display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(56, 225, 255, 0.08); font-size: 12px; align-items: baseline; }
+.tl-kind { color: var(--cyan); font-family: var(--display); font-size: 10px; letter-spacing: 0.5px; text-transform: uppercase; }
+.tl-title { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-ts { color: var(--muted); font-size: 10px; }
+.tl-warn .tl-kind { color: var(--amber); }
+.tl-warn .tl-title { color: var(--amber); }
+
+/* ---------- compact HUD ---------- */
+.app.compact .topbar { padding: 8px 12px; }
+.app.compact .brand h1 { font-size: 16px; }
+.app.compact .top-actions .ghost { font-size: 10px; padding: 4px 8px; }
+.grid-compact { grid-template-columns: 1fr !important; }
+.center-full { max-width: 100%; }

@@ -48,6 +48,10 @@ function browserSpeak(text) {
   }
 }
 
+export function stopSpeaking() {
+  stopAudio();
+}
+
 export async function speak(text) {
   if (!text) return;
   try {

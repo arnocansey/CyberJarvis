@@ -13,7 +13,7 @@ import asyncio
 import json
 from typing import Awaitable, Callable
 
-from .. import audit, memory
+from .. import audit, memory, timeline
 from ..brain.provider import get_provider
 from ..config import settings
 from ..tools import registry
@@ -47,6 +47,9 @@ def _system_prompt() -> str:
         "- Opening apps/urls/files may require confirmation if the user enabled 'confirm launch' in settings.\n"
         "- run_code_snippet: use for small Python tests only; put the full snippet in 'code'. "
         "No os/subprocess/network imports.\n"
+        "- Playbooks: run_playbook with name morning_briefing, security_audit, or incident_response.\n"
+        "- Document search: index_folder then search_documents for local RAG.\n"
+        "- Git tools, reminders, screenshot, clipboard, MCP (when online) are available.\n"
         "- When writing code or documents, put the FULL content in the tool's 'content' arg.\n"
         "- Keep spoken final answers brief and natural. For code, the file is written by the tool; just confirm it.\n\n"
         "Examples:\n"
@@ -108,14 +111,33 @@ class Session:
             ),
         })
 
+    async def _complete_step(self, emit: EmitFn, turn_id: str) -> str:
+        if settings.stream_tokens:
+            chunks: list[str] = []
+            try:
+                for token in self.provider.complete_stream(self.messages):
+                    chunks.append(token)
+                    await emit({"type": "assistant_token", "id": turn_id, "token": token})
+                return "".join(chunks)
+            except Exception:
+                pass
+        return await asyncio.to_thread(self.provider.complete, self.messages)
+
+    async def _emit_final(self, final_text: str, emit: EmitFn, turn_id: str) -> None:
+        self.messages.append({"role": "assistant", "content": json.dumps({"final": final_text})})
+        memory.log_message(self.session_id, "jarvis", final_text, {"turn_id": turn_id})
+        timeline.record("assistant_reply", final_text[:80], {"turn_id": turn_id})
+        await emit({"type": "assistant_final", "id": turn_id, "text": final_text, "speak": True})
+
     async def run_turn(self, user_text: str, emit: EmitFn, confirm: ConfirmFn, turn_id: str) -> str:
         memory.log_message(self.session_id, "user", user_text, {"turn_id": turn_id})
+        timeline.record("user_message", user_text[:80], {"turn_id": turn_id, "mode": "agent"})
         self.messages.append({"role": "user", "content": user_text})
         executed: dict[str, int] = {}
 
         for _ in range(MAX_STEPS):
             try:
-                raw = await asyncio.to_thread(self.provider.complete, self.messages)
+                raw = await self._complete_step(emit, turn_id)
             except Exception as exc:
                 msg = f"My reasoning engine is unavailable: {exc}"
                 await emit({"type": "assistant_final", "id": turn_id, "text": msg, "speak": True})
@@ -124,9 +146,7 @@ class Session:
 
             if "final" in step:
                 final_text = str(step["final"]).strip()
-                self.messages.append({"role": "assistant", "content": json.dumps({"final": final_text})})
-                memory.log_message(self.session_id, "jarvis", final_text, {"turn_id": turn_id})
-                await emit({"type": "assistant_final", "id": turn_id, "text": final_text, "speak": True})
+                await self._emit_final(final_text, emit, turn_id)
                 return final_text
 
             name = step.get("action")
@@ -156,6 +176,7 @@ class Session:
             executed[sig] = 1
 
             await emit({"type": "tool_started", "id": turn_id, "tool": name})
+            timeline.record("tool_started", name, {"turn_id": turn_id}, severity="info")
 
             if registry.needs_confirmation(tool):
                 reason = f"Requested action '{name}' with args {args}."
@@ -174,6 +195,8 @@ class Session:
 
             self._add_observation(name, obs)
             await emit({"type": "tool_result", "id": turn_id, "tool": name, "result": obs})
+            sev = "warn" if not obs.get("ok") else "info"
+            timeline.record("tool_result", name, {"ok": obs.get("ok")}, severity=sev)
 
         # Out of steps: ask the model for a final summary using gathered evidence.
         try:
@@ -181,11 +204,11 @@ class Session:
                 "role": "user",
                 "content": 'Summarize your findings now as {"final": "..."} using the tool results above.',
             })
-            raw = await asyncio.to_thread(self.provider.complete, self.messages)
+            raw = await self._complete_step(emit, turn_id)
             step = _parse(raw)
             if "final" in step:
                 final_text = str(step["final"]).strip()
-                await emit({"type": "assistant_final", "id": turn_id, "text": final_text, "speak": True})
+                await self._emit_final(final_text, emit, turn_id)
                 return final_text
         except Exception:
             pass

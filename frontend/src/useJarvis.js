@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { speak } from "./voice.js";
+import { speak, stopSpeaking } from "./voice.js";
 
 const HTTP_BASE = "http://127.0.0.1:8765";
 const WS_URL = "ws://127.0.0.1:8765/ws";
@@ -11,15 +11,18 @@ export function useJarvis({ voiceEnabled }) {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState({ cpu: 0, mem: 0 });
   const [transcript, setTranscript] = useState([]);
-  const [activity, setActivity] = useState([]); // {tool, state}
+  const [activity, setActivity] = useState([]);
   const [findings, setFindings] = useState({ processes: [], connections: [], events: null, file: null });
   const [pendingConfirm, setPendingConfirm] = useState(null);
   const [audit, setAudit] = useState([]);
+  const [timeline, setTimeline] = useState([]);
   const [thinking, setThinking] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
   const [health, setHealth] = useState(null);
-  const [settings, setSettings] = useState({ confirm_launch: false });
+  const [settings, setSettings] = useState({ confirm_launch: false, incident_mode: false, compact_mode: false });
   const wsRef = useRef(null);
   const voiceRef = useRef(voiceEnabled);
+  const streamBufRef = useRef("");
   voiceRef.current = voiceEnabled;
 
   const addLine = useCallback((role, text) => {
@@ -33,6 +36,16 @@ export function useJarvis({ voiceEnabled }) {
       const r = await fetch(`${HTTP_BASE}/api/audit?limit=25`);
       const data = await r.json();
       setAudit(data.entries || []);
+    } catch (e) {
+      /* offline */
+    }
+  }, []);
+
+  const fetchTimeline = useCallback(async () => {
+    try {
+      const r = await fetch(`${HTTP_BASE}/api/timeline?limit=60`);
+      const data = await r.json();
+      setTimeline(data.events || []);
     } catch (e) {
       /* offline */
     }
@@ -59,9 +72,21 @@ export function useJarvis({ voiceEnabled }) {
       const data = await r.json();
       setSettings(data);
       setHealth((h) => (h ? { ...h, settings: data } : h));
+      if ("incident_mode" in patch || "background_monitor" in patch) fetchTimeline();
     } catch (e) {
       /* offline */
     }
+  }, [fetchTimeline]);
+
+  const cancelTurn = useCallback(() => {
+    stopSpeaking();
+    setStreamingText("");
+    streamBufRef.current = "";
+    const ws = wsRef.current;
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "cancel_turn", id: nextId() }));
+    }
+    setThinking(false);
   }, []);
 
   useEffect(() => {
@@ -77,6 +102,7 @@ export function useJarvis({ voiceEnabled }) {
         setConnected(true);
         fetchAudit();
         fetchHealth();
+        fetchTimeline();
       };
 
       ws.onclose = () => {
@@ -96,6 +122,7 @@ export function useJarvis({ voiceEnabled }) {
           case "tool_started":
             setThinking(true);
             setActivity((a) => [...a, { tool: m.tool, state: "running" }]);
+            fetchTimeline();
             break;
           case "tool_result": {
             setActivity((a) =>
@@ -107,7 +134,10 @@ export function useJarvis({ voiceEnabled }) {
               if (m.tool === "network_connections") setFindings((f) => ({ ...f, connections: res.connections || [] }));
               if (m.tool === "recent_security_events") setFindings((f) => ({ ...f, events: res }));
               if (m.tool === "analyze_file") setFindings((f) => ({ ...f, file: res }));
+              if (m.tool === "check_persistence") setFindings((f) => ({ ...f, persistence: res }));
+              if (m.tool === "defender_status") setFindings((f) => ({ ...f, defender: res }));
             }
+            fetchTimeline();
             break;
           }
           case "confirm_request":
@@ -116,18 +146,33 @@ export function useJarvis({ voiceEnabled }) {
           case "proactive_alert":
             addLine("jarvis", m.text || "Proactive alert");
             if (voiceRef.current && m.text) speak(m.text);
+            fetchTimeline();
             break;
           case "agent_route":
             setActivity((a) => [...a, { tool: `route:${m.route}`, state: "done" }]);
             break;
+          case "assistant_token":
+            streamBufRef.current += m.token || "";
+            setStreamingText(streamBufRef.current);
+            setThinking(true);
+            break;
           case "assistant_final":
             setThinking(false);
+            setStreamingText("");
+            streamBufRef.current = "";
             if (m.id !== "boot" || m.text) addLine("jarvis", m.text);
             if (m.speak && voiceRef.current) speak(m.text);
             fetchAudit();
+            fetchTimeline();
+            break;
+          case "turn_cancelled":
+            setThinking(false);
+            setStreamingText("");
+            streamBufRef.current = "";
             break;
           case "error":
             setThinking(false);
+            setStreamingText("");
             addLine("system", `Error: ${m.message}`);
             break;
           default:
@@ -137,12 +182,14 @@ export function useJarvis({ voiceEnabled }) {
     };
 
     connect();
+    const poll = setInterval(fetchTimeline, 8000);
     return () => {
       alive = false;
       clearTimeout(retry);
+      clearInterval(poll);
       wsRef.current?.close();
     };
-  }, [addLine, fetchAudit, fetchHealth]);
+  }, [addLine, fetchAudit, fetchHealth, fetchTimeline]);
 
   const sendMessage = useCallback(
     (text, mode = "text") => {
@@ -150,6 +197,8 @@ export function useJarvis({ voiceEnabled }) {
       if (!ws || ws.readyState !== WebSocket.OPEN || !text.trim()) return;
       addLine("user", text);
       setActivity([]);
+      setStreamingText("");
+      streamBufRef.current = "";
       setThinking(true);
       ws.send(JSON.stringify({ type: "user_message", id: nextId(), mode, text }));
     },
@@ -174,7 +223,8 @@ export function useJarvis({ voiceEnabled }) {
   }, []);
 
   return {
-    connected, status, transcript, activity, findings, pendingConfirm, audit, thinking,
-    health, settings, sendMessage, respondConfirm, addSystem, updateSettings, exportReport,
+    connected, status, transcript, activity, findings, pendingConfirm, audit, timeline, thinking,
+    streamingText, health, settings, sendMessage, respondConfirm, addSystem, updateSettings,
+    exportReport, cancelTurn, fetchTimeline,
   };
 }

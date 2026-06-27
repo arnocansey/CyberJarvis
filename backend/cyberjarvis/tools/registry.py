@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from . import actions, advisor, assistant, files, packet_capture, sandbox, security, system, yara_tool
+from . import actions, advisor, assistant, clipboard_tool, email_draft, files, git_tools, packet_capture, playbooks, plugins, rag, reminders, sandbox, screenshot, security, security_extended, system, yara_tool
 
 READ_ONLY = "read-only"
 ACTION = "action"
@@ -180,6 +180,140 @@ register(Tool(
     lambda seconds=5, interface=None, max_packets=200: packet_capture.capture_packets(
         int(seconds), interface, int(max_packets)
     ),
+))
+
+# --- Extended security ---
+register(Tool(
+    "check_persistence", "Scan registry Run keys, scheduled tasks, and startup folder entries.",
+    READ_ONLY, {}, lambda: security_extended.check_persistence(),
+))
+register(Tool(
+    "defender_status", "Windows Defender realtime protection and signature status.",
+    READ_ONLY, {}, lambda: security_extended.defender_status(),
+))
+register(Tool(
+    "firewall_summary", "Windows Firewall profile settings and risky inbound allow rules.",
+    READ_ONLY, {}, lambda: security_extended.firewall_summary(),
+))
+register(Tool(
+    "installed_software", "List installed programs from registry uninstall keys.",
+    READ_ONLY, {"limit": "int (optional, default 60)"},
+    lambda limit=60: security_extended.installed_software(int(limit)),
+))
+register(Tool(
+    "usb_device_history", "Recent USB plug/unplug events from System log.",
+    READ_ONLY, {"hours": "int (optional, default 72)"},
+    lambda hours=72: security_extended.usb_device_history(int(hours)),
+))
+register(Tool(
+    "update_network_baseline", "Save current network connections as baseline for drift detection.",
+    READ_ONLY, {}, lambda: security_extended.update_network_baseline(),
+))
+register(Tool(
+    "compare_network_baseline", "Compare current connections against saved baseline.",
+    READ_ONLY, {}, lambda: security_extended.compare_network_baseline(),
+))
+register(Tool(
+    "scan_against_ioc", "Check active connections against local IOC blocklist (data/ioc_blocklist.json).",
+    READ_ONLY, {}, lambda: security_extended.scan_against_ioc(),
+))
+
+# --- Playbooks ---
+register(Tool(
+    "list_playbooks", "List available multi-step playbooks (morning_briefing, security_audit, incident_response).",
+    READ_ONLY, {}, lambda: playbooks.list_playbooks(),
+))
+register(Tool(
+    "run_playbook",
+    "Run a predefined multi-step playbook by name.",
+    READ_ONLY,
+    {"name": "str (required: morning_briefing|security_audit|incident_response)"},
+    lambda name: playbooks.run_playbook(name),
+))
+
+# --- RAG / documents ---
+register(Tool(
+    "index_folder", "Index text documents in a folder for local full-text search (FTS5).",
+    READ_ONLY,
+    {"path": "str (required)", "max_files": "int (optional, default 200)"},
+    lambda path, max_files=200: rag.index_folder(path, int(max_files)),
+))
+register(Tool(
+    "search_documents", "Search indexed local documents by keyword/phrase.",
+    READ_ONLY,
+    {"query": "str (required)", "limit": "int (optional, default 8)"},
+    lambda query, limit=8: rag.search_documents(query, int(limit)),
+))
+
+# --- Productivity ---
+register(Tool(
+    "capture_screenshot", "Capture the primary screen; optional Windows OCR text. Requires confirmation.",
+    ACTION,
+    {"include_ocr": "bool (optional, default true)"},
+    lambda include_ocr=True: screenshot.capture_screenshot(bool(include_ocr)),
+))
+register(Tool(
+    "read_clipboard", "Read current clipboard text (privacy-sensitive). Requires confirmation.",
+    ACTION,
+    {"max_chars": "int (optional, default 4000)"},
+    lambda max_chars=4000: clipboard_tool.read_clipboard(int(max_chars)),
+))
+register(Tool(
+    "git_status", "Git status for a repository (porcelain + branch).",
+    READ_ONLY, {"repo": "str (optional, default .)"},
+    lambda repo=".": git_tools.git_status(repo),
+))
+register(Tool(
+    "git_diff_summary", "Git diff --stat summary for a repository.",
+    READ_ONLY, {"repo": "str (optional, default .)", "max_files": "int (optional)"},
+    lambda repo=".", max_files=15: git_tools.git_diff_summary(repo, int(max_files)),
+))
+register(Tool(
+    "add_reminder", "Add a local reminder/note.",
+    READ_ONLY,
+    {"title": "str (required)", "body": "str (optional)", "due_at": "str (optional ISO datetime)"},
+    lambda title, body="", due_at=None: reminders.add_reminder(title, body, due_at),
+))
+register(Tool(
+    "list_reminders", "List pending reminders.",
+    READ_ONLY,
+    {"include_done": "bool (optional)", "limit": "int (optional)"},
+    lambda include_done=False, limit=30: reminders.list_reminders(bool(include_done), int(limit)),
+))
+register(Tool(
+    "complete_reminder", "Mark a reminder done. Requires confirmation.",
+    ACTION, {"reminder_id": "str (required)"},
+    lambda reminder_id: reminders.complete_reminder(reminder_id),
+))
+register(Tool(
+    "create_email_draft", "Create a .eml draft file. Requires confirmation.",
+    ACTION,
+    {"to": "str (required)", "subject": "str (required)", "body": "str (required)", "path": "str (optional)", "open_draft": "bool (optional)"},
+    lambda to, subject, body, path=None, open_draft=False: email_draft.create_email_draft(to, subject, body, path, bool(open_draft)),
+))
+
+# --- Plugins & MCP ---
+register(Tool(
+    "list_plugins", "List user Dropped plugins in data/plugins/.",
+    READ_ONLY, {}, lambda: plugins.list_plugins(),
+))
+register(Tool(
+    "run_plugin", "Run a user plugin by name. Requires confirmation.",
+    ACTION,
+    {"name": "str (required)", "args": "dict (optional)"},
+    lambda name, args=None: plugins.run_plugin(name, args),
+))
+register(Tool(
+    "list_mcp_servers", "List configured MCP HTTP servers (blocked in offline mode).",
+    READ_ONLY, {}, lambda: __import__("cyberjarvis.mcp_client", fromlist=["list_mcp_servers"]).list_mcp_servers(),
+))
+register(Tool(
+    "call_mcp_tool", "Call a tool on a configured MCP server. Requires confirmation; blocked offline.",
+    ACTION,
+    {"server_name": "str (required)", "tool_name": "str (required)", "arguments": "dict (optional)"},
+    lambda server_name, tool_name, arguments=None: __import__(
+        "cyberjarvis.mcp_client", fromlist=["call_mcp_tool"]
+    ).call_mcp_tool(server_name, tool_name, arguments),
 ))
 
 

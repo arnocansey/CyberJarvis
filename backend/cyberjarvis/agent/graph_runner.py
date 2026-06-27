@@ -6,7 +6,7 @@ from typing import Awaitable, Callable, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from ..brain.provider import get_provider
+from ..brain.provider import get_provider_for_route
 from .. import memory
 from .loop import Session, _parse
 
@@ -16,11 +16,13 @@ ConfirmFn = Callable[[str, dict, str], Awaitable[bool]]
 ROLE_PROMPTS = {
     "security": (
         "You are the SECURITY specialist. Prioritize analyze_processes, network_connections, "
-        "recent_security_events, analyze_file, yara_scan_file, capture_packets, port_scan, explain_port."
+        "recent_security_events, analyze_file, yara_scan_file, capture_packets, port_scan, explain_port, "
+        "check_persistence, defender_status, firewall_summary, scan_against_ioc, run_playbook (security_audit/incident_response)."
     ),
     "assistant": (
         "You are the AUTOMATION specialist. Prioritize open_application, open_url, open_path, "
-        "read_document, write_text_file, create_word_document, run_code_snippet, list_directory."
+        "read_document, write_text_file, create_word_document, run_code_snippet, list_directory, "
+        "search_documents, git_status, add_reminder, create_email_draft, run_playbook (morning_briefing)."
     ),
     "chat": (
         "You are the CONVERSATION specialist. Answer directly with a final response when no tool is needed."
@@ -34,7 +36,7 @@ class RouteState(TypedDict):
 
 
 def _classify(user_text: str) -> str:
-    provider = get_provider()
+    provider = get_provider_for_route("chat")
     prompt = [
         {"role": "system", "content": (
             "Classify the user message into exactly one category: security, assistant, or chat. "
@@ -90,4 +92,5 @@ class GraphSession:
         await emit({"type": "agent_route", "id": turn_id, "route": route})
         extra = ROLE_PROMPTS.get(route, ROLE_PROMPTS["chat"])
         self._inner.set_role(extra)
+        self._inner.provider = get_provider_for_route(route)
         return await self._inner.run_turn(user_text, emit, confirm, turn_id)

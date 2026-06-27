@@ -11,7 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.background import BackgroundTask
 
-from . import audit, hub, memory, monitor, voice, wakeword
+from . import audit, hub, memory, monitor, timeline, voice, wakeword
+from . import mcp_client
 from .agent.factory import make_session
 from .brain.provider import get_provider, provider_status
 from .config import settings
@@ -96,6 +97,34 @@ def export_report_md(session_id: str | None = None) -> PlainTextResponse:
 @app.get("/api/export/report.json")
 def export_report_json(session_id: str | None = None) -> dict:
     return memory.export_json(session_id)
+
+
+@app.get("/api/timeline")
+def get_timeline(limit: int = 80) -> dict:
+    return {"events": timeline.recent(limit)}
+
+
+@app.get("/api/playbooks")
+def get_playbooks() -> dict:
+    from .tools import playbooks as pb
+    return pb.list_playbooks()
+
+
+@app.get("/api/mcp/servers")
+def get_mcp_servers() -> dict:
+    return mcp_client.list_mcp_servers()
+
+
+@app.get("/api/reminders")
+def get_reminders(include_done: bool = False, limit: int = 30) -> dict:
+    from .tools import reminders as rem
+    return rem.list_reminders(include_done, limit)
+
+
+@app.get("/api/plugins")
+def get_plugins() -> dict:
+    from .tools import plugins as plug
+    return plug.list_plugins()
 
 
 @app.get("/api/status")
@@ -223,6 +252,11 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
             elif mtype == "confirm_response":
                 conn.resolve_confirm(msg.get("id", ""), bool(msg.get("approved")))
+
+            elif mtype == "cancel_turn":
+                for t in list(turns):
+                    t.cancel()
+                await conn.emit({"type": "turn_cancelled", "id": msg.get("id", "")})
 
             elif mtype == "ping":
                 await conn.emit({"type": "pong"})

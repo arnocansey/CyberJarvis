@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useJarvis } from "./useJarvis.js";
-import { createMicRecorder, createWakeWordListener, speechSupported } from "./voice.js";
+import { createMicRecorder, createWakeWordListener, speechSupported, stopSpeaking } from "./voice.js";
 
 const SUGGESTIONS = [
+  "Run morning briefing playbook",
   "Check my security status",
+  "Scan persistence and startup entries",
+  "Search my documents for firewall",
   "Open Notepad",
-  "Open YouTube",
-  "Write a Python hello world to hello.py",
-  "Explain recursion simply",
-  "Run print(2+2) in the sandbox",
-  "Scan my open ports",
+  "Git status for this project",
+  "Capture screenshot and describe",
+  "Add reminder: patch server at 5pm",
 ];
 
 export default function App() {
@@ -20,6 +21,7 @@ export default function App() {
   const [transcribing, setTranscribing] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [booting, setBooting] = useState(true);
+  const compact = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("compact") === "1";
   const recRef = useRef(null);
   const wakeRef = useRef(null);
   const scrollRef = useRef(null);
@@ -62,6 +64,10 @@ export default function App() {
   };
 
   const startListening = async () => {
+    if (speaking || j.thinking) {
+      stopSpeaking();
+      j.cancelTurn?.();
+    }
     if (listening) {
       setListening(false);
       setTranscribing(true);
@@ -110,7 +116,7 @@ export default function App() {
   const micLabel = listening ? "STOP" : transcribing ? "..." : "ACTIVATE";
 
   return (
-    <div className="app">
+    <div className={`app ${j.settings?.incident_mode ? "incident" : ""} ${compact ? "compact" : ""}`}>
       <div className="bg-grid" />
       <div className="bg-scan" />
       <div className="bg-vignette" />
@@ -142,9 +148,16 @@ export default function App() {
           <button
             className={`ghost ${j.settings?.background_monitor ? "on" : ""}`}
             onClick={() => j.updateSettings({ background_monitor: !j.settings?.background_monitor })}
-            title="Background threat radar scans every ~90s"
+            title="Background threat radar scans every ~90s (15s in incident mode)"
           >
             {j.settings?.background_monitor ? "MONITOR ON" : "MONITOR OFF"}
+          </button>
+          <button
+            className={`ghost ${j.settings?.incident_mode ? "on warn" : ""}`}
+            onClick={() => j.updateSettings({ incident_mode: !j.settings?.incident_mode, background_monitor: true })}
+            title="Red alert theme + faster monitor scans"
+          >
+            {j.settings?.incident_mode ? "INCIDENT" : "NORMAL"}
           </button>
           <button
             className={`ghost ${j.settings?.wake_word ? "on" : ""}`}
@@ -170,7 +183,8 @@ export default function App() {
         </div>
       </header>
 
-      <main className="grid">
+      <main className={`grid ${compact ? "grid-compact" : ""}`}>
+        {!compact && (
         <section className="col left">
           <Card title="System Telemetry">
             <div className="gauges">
@@ -202,8 +216,9 @@ export default function App() {
             </ul>
           </Card>
         </section>
+        )}
 
-        <section className="col center">
+        <section className={`col center ${compact ? "center-full" : ""}`}>
           <Card title="Conversation" grow>
             <div className="transcript" ref={scrollRef}>
               {j.transcript.length === 0 && (
@@ -215,7 +230,13 @@ export default function App() {
               {j.transcript.map((m, i) => (
                 <Bubble key={m.ts + "_" + i} m={m} isLast={i === j.transcript.length - 1} />
               ))}
-              {j.thinking && (
+              {j.thinking && j.streamingText && (
+                <div className="bubble jarvis thinking">
+                  <span className="who">JARVIS</span>
+                  <p>{j.streamingText}<span className="caret" /></p>
+                </div>
+              )}
+              {j.thinking && !j.streamingText && (
                 <div className="bubble jarvis thinking">
                   <span className="who">JARVIS</span>
                   <p>analyzing<span className="ellipsis" /></p>
@@ -254,7 +275,21 @@ export default function App() {
           </Card>
         </section>
 
+        {!compact && (
         <section className="col right">
+          <Card title="Security Timeline" grow>
+            {j.timeline.length === 0 && <p className="muted">No events yet.</p>}
+            <ul className="timeline">
+              {j.timeline.slice(0, 25).map((e, i) => (
+                <li key={i} className={`tl-${e.severity || "info"}`}>
+                  <span className="tl-kind">{e.kind}</span>
+                  <span className="tl-title">{e.title}</span>
+                  <span className="tl-ts">{e.ts?.replace("T", " ").replace("Z", "")}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+
           <Card title="Findings" grow>
             {j.findings.processes.length === 0 && j.findings.connections.length === 0 && !j.findings.file && (
               <p className="muted">No scan run yet.</p>
@@ -302,6 +337,7 @@ export default function App() {
             </ul>
           </Card>
         </section>
+        )}
       </main>
 
       {j.pendingConfirm && (

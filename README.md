@@ -2,68 +2,67 @@
 
 A local, privacy-preserving **agentic AI assistant** in the style of J.A.R.V.I.S. — cybersecurity expert **and** personal productivity copilot. Talk or type to inspect your machine, open apps, read documents, run sandboxed code, and take **safe, confirmed, audited** actions. Everything runs locally with Ollama + Llama.
 
-> Design docs: [Tool spec](docs/TOOL_SPEC.md) · [Threat model](docs/THREAT_MODEL.md) · [Demo script](docs/DEMO_SCRIPT.md)
+> Design docs: [Tool spec](docs/TOOL_SPEC.md) · [Threat model](docs/THREAT_MODEL.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Signing & updates](docs/SIGNING.md)
 
 ## Features
 
-### Security
+### Security (extended)
 - Process risk scoring with **real Authenticode** unsigned-binary detection
 - Network connections, listening ports, **nmap port scans** (localhost default)
 - Real Windows Security log failed logins (Event ID 4625)
 - File analysis: SHA256, entropy, optional VirusTotal (hash-only)
-- **YARA scan** (native `yara-python` when available; built-in regex fallback otherwise)
-- **Scapy packet capture** (short bursts; requires Npcap on Windows)
-- Background **threat monitor** with proactive voice/text alerts (~90s interval)
+- **YARA scan** · **Scapy packet capture** · **Persistence scan** (Run keys, tasks, startup)
+- **Windows Defender status** · **Firewall summary** · **Installed software inventory**
+- **USB device history** · **Network baseline** drift detection · **IOC blocklist** matching
+- Background **threat monitor** with proactive voice/text alerts (~90s, **15s in incident mode**)
 
 ### JARVIS assistant
-- Open apps (Notepad, Word, Chrome, VS Code, Explorer, …), URLs, files/folders
-- Read `.txt`/code, **`.docx`**, **`.pdf`**
-- Write text/code files and Word documents (confirmed + audited)
-- **Sandboxed Python runner** (`run_code_snippet`) — always confirmed
-- Coding help via conversation + file tools
+- Open apps, URLs, files/folders · read/write `.txt`/code/`.docx`/`.pdf`
+- **Playbooks**: `morning_briefing`, `security_audit`, `incident_response`
+- **Local document search (RAG)** via SQLite FTS5 — index a folder, search by keyword
+- **Screenshot + OCR** · **Clipboard read** · **Git status/diff** · **Reminders** · **Email drafts**
+- **Sandboxed Python runner** · **User plugins** in `data/plugins/`
+- **MCP integration** (HTTP bridge, blocked in offline mode)
 
 ### AI & voice
-- **LangGraph multi-agent** supervisor (security / automation / chat routes) — default orchestrator
-- Hand-rolled loop fallback: `CYBERJARVIS_AGENT=handrolled`
-- **Offline STT:** faster-whisper (`base.en` default)
-- **Offline TTS:** **Piper** (natural voice; model auto-downloads) with pyttsx3 fallback
-- **"Hey Jarvis" wake word** via Porcupine (`PICOVOICE_ACCESS_KEY` required)
-- Button activate → record → transcribe → respond → speak
+- **LangGraph multi-agent** supervisor with **multi-model routing** (security / assistant / chat)
+- **Streaming LLM tokens** to the HUD (`assistant_token` events)
+- **Custom Ollama persona** via `backend/Modelfile` → `ollama create cyberjarvis`
+- Offline STT (faster-whisper) · Piper TTS · **"Hey Jarvis"** wake word (Porcupine)
+- **Barge-in**: click ACTIVATE while Jarvis speaks to interrupt
 
 ### UI toggles (header bar)
 | Toggle | Effect |
 |--------|--------|
-| **ONLINE MODE / OFFLINE** | Blocks VirusTotal, external port scans, packet capture |
+| **ONLINE / OFFLINE** | Blocks VirusTotal, external scans, MCP, packet capture |
 | **MONITOR ON/OFF** | Background anomaly scans + proactive alerts |
-| **HEY JARVIS / WAKE OFF** | Porcupine wake-word listening |
-| **AUTO / CONFIRM LAUNCH** | Gate app/URL/file opens behind approval modal |
-| **VOICE ON/OFF** | TTS for Jarvis replies |
-| **EXPORT** | Download conversation report (Markdown) |
+| **NORMAL / INCIDENT** | Red alert theme + faster monitor interval |
+| **HEY JARVIS** | Porcupine wake-word listening |
+| **CONFIRM / AUTO LAUNCH** | Gate app/URL/file opens |
+| **VOICE ON/OFF** | TTS for replies |
+| **EXPORT** | Conversation report (Markdown) |
 
-### Packaging
-- Self-contained **`backend.exe`** (PyInstaller) bundled inside the Electron installer
-- No Python install required on the target machine
-- Ollama remains a separate install for the local LLM brain
+### Desktop shell
+- **System tray** — hide to tray, compact HUD window, quit from menu
+- **Security timeline** — live feed of tools, alerts, and user actions
+- Self-contained **`backend.exe`** (PyInstaller) in the Electron installer
 
 ## Architecture
 
 ```
 Electron + React UI  ←WebSocket→  FastAPI backend.exe
-                                      ├─ LangGraph supervisor (optional)
-                                      ├─ Agent loop + tool registry (17 tools)
+                                      ├─ LangGraph supervisor + multi-model Ollama
+                                      ├─ Agent loop + tool registry (43 tools)
                                       ├─ faster-whisper / Piper / Porcupine
-                                      ├─ SQLite (audit log + conversation memory)
-                                      └─ Ollama (Llama 3)
+                                      ├─ SQLite (audit + memory + timeline + RAG + reminders)
+                                      └─ Ollama (Llama 3 / custom cyberjarvis model)
 ```
 
-## Prerequisites (development)
+## Prerequisites
 
-- Python 3.11+ (tested on 3.14; some wheels e.g. `yara-python` may require 3.11–3.12)
-- Node.js 18+
-- [Ollama](https://ollama.com) + model: `ollama pull llama3.2:3b`
-- Optional: [nmap](https://nmap.org) — `winget install Insecure.Nmap`
-- Optional: [Npcap](https://npcap.com/) — for scapy packet capture on Windows
-- Optional: [Picovoice access key](https://console.picovoice.ai/) — for "Hey Jarvis"
+- Python 3.11+ · Node.js 18+ · [Ollama](https://ollama.com)
+- Model: `ollama pull llama3.2:3b` (or run `scripts/create-ollama-model.ps1`)
+- Optional: nmap, Npcap, Picovoice key, VirusTotal key
 
 ## Setup
 
@@ -72,17 +71,21 @@ Electron + React UI  ←WebSocket→  FastAPI backend.exe
 cd backend
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env   # add PICOVOICE_ACCESS_KEY, VIRUSTOTAL_API_KEY if desired
+copy .env.example .env
 .\.venv\Scripts\python.exe run.py
 ```
-Listens on `http://127.0.0.1:8765` (REST + WebSocket).
 
 Key `.env` settings:
-- `CYBERJARVIS_AGENT=langgraph` — multi-agent routing (default)
-- `CYBERJARVIS_DEMO=1` — seeds a demo incident for presentations
-- `PICOVOICE_ACCESS_KEY=` — enables wake word
-- `CYBERJARVIS_WHISPER_MODEL=base.en` — STT model (downloads on first use)
-- `CYBERJARVIS_PIPER_MODEL=en_US-lessac-medium` — TTS voice (downloads on first use)
+- `CYBERJARVIS_AGENT=langgraph` — multi-agent routing
+- `OLLAMA_MODEL_SECURITY=llama3` — heavier model for security route (optional)
+- `CYBERJARVIS_STREAM=1` — stream tokens to UI
+- `PICOVOICE_ACCESS_KEY=` — wake word
+
+### Custom Ollama model
+```powershell
+.\scripts\create-ollama-model.ps1
+# Then set OLLAMA_MODEL=cyberjarvis in backend/.env
+```
 
 ### Frontend (dev)
 ```powershell
@@ -93,56 +96,60 @@ npm run dev
 
 ### Build installable app
 ```powershell
-# 1) Freeze Python backend
 cd backend
 .\.venv\Scripts\pyinstaller.exe build_backend.spec --noconfirm
-
-# 2) Build Electron + NSIS installer (bundles dist/backend)
 cd ..\frontend
 npm run dist
 ```
 Output: `frontend/release/CyberJarvis Setup 0.1.0.exe`
 
-> Builds are unsigned — Windows SmartScreen may warn on first run.
+## Try the new features
 
-## Demo flow
-
-See [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
-
-Quick path:
-1. Launch app → boot animation → **Cyber Jarvis online**
-2. Enable **MONITOR ON** → wait for proactive alert (demo seeded incident)
-3. Say **"Jarvis"** (with wake word on) or click **ACTIVATE** → *"Check my security status"*
-4. Review threat radar + findings → *"Terminate the suspicious process"* → **APPROVE**
-5. Toggle **OFFLINE** → confirm VirusTotal disabled
-6. *"Open Notepad"* / *"Run print(2+2) in the sandbox"* → assistant tools
-7. Click **EXPORT** → conversation report
+| Command | What it does |
+|---------|----------------|
+| *"Run morning briefing playbook"* | Multi-step security + system snapshot |
+| *"Check persistence and startup entries"* | Registry / tasks / startup scan |
+| *"Index C:/Users/me/Documents then search for firewall"* | Local RAG |
+| *"Git status for this project"* | Repository branch + changes |
+| *"Capture screenshot"* | Screen capture + Windows OCR (confirmed) |
+| Toggle **INCIDENT** | Red HUD + 15s monitor scans |
 
 ## API highlights
 
 | Endpoint | Purpose |
 |----------|---------|
-| `GET /api/health` | Provider, voice, wakeword, settings |
-| `PATCH /api/settings` | Toggle offline/monitor/wake/confirm_launch |
-| `POST /api/stt` | Speech-to-text (raw audio) |
-| `POST /api/tts` | Text-to-speech (WAV) |
-| `POST /api/wakeword/detect` | Porcupine PCM16 detection |
-| `GET /api/export/report.md` | Conversation export |
-| `WS /ws` | Agent protocol + proactive alerts |
+| `GET /api/timeline` | Security/ops event feed |
+| `GET /api/playbooks` | List playbooks |
+| `GET /api/reminders` | Local reminders |
+| `GET /api/plugins` | User plugin list |
+| `GET /api/mcp/servers` | MCP server config |
+| `WS assistant_token` | Streaming LLM chunks |
+| `WS cancel_turn` | Barge-in / interrupt agent |
+
+## Data files (`backend/data/` or `%LOCALAPPDATA%/CyberJarvis/data/`)
+
+| File | Purpose |
+|------|---------|
+| `ui_settings.json` | UI toggles (incident_mode, offline, etc.) |
+| `ioc_blocklist.json` | Local IOC hashes/domains/IPs |
+| `network_baseline.json` | Network drift baseline |
+| `mcp_servers.json` | MCP HTTP server config |
+| `plugins/` | User Python plugins |
+| `rag_index.db` | FTS5 document index |
 
 ## Safety
 
 - Fixed tool allowlist — no arbitrary shell from LLM output
 - Action tools + optional launch gating require explicit approval
-- Append-only hash-chained audit log
-- Sandbox AST blocklist for code execution
-- External scans blocked unless authorized; offline mode blocks cloud lookups
-- VirusTotal sends **hashes only**, never file contents
+- Append-only hash-chained audit log + timeline
+- Offline mode blocks cloud/MCP/external scans
+- Clipboard/screenshot/plugins/MCP require confirmation
 
 ## Project layout
 
 ```
-backend/     FastAPI + agent + tools + PyInstaller spec
-frontend/    Electron + React JARVIS UI
-docs/        Tool spec, threat model, demo script
+backend/     FastAPI + agent + 43 tools + Modelfile + PyInstaller spec
+frontend/    Electron + React JARVIS UI (tray, timeline, incident mode)
+docs/        Tool spec, threat model, demo script, signing guide
+scripts/     Ollama model creation helper
 ```

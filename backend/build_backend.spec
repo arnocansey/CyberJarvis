@@ -18,6 +18,7 @@ for pkg in [
     "comtypes",
     "docx",
     "pypdf",
+    "PIL",
     "nmap",
     "piper",
     "pvporcupine",

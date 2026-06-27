@@ -14,6 +14,8 @@ _DEFAULTS = {
     "background_monitor": False,
     "wake_word": False,
     "use_piper_tts": True,
+    "incident_mode": False,
+    "compact_mode": False,
 }
 
 
@@ -67,6 +69,14 @@ def get_use_piper_tts() -> bool:
     return bool(_state.get("use_piper_tts", True))
 
 
+def get_incident_mode() -> bool:
+    return bool(_state.get("incident_mode", False))
+
+
+def get_compact_mode() -> bool:
+    return bool(_state.get("compact_mode", False))
+
+
 def set_confirm_launch(value: bool) -> None:
     _state["confirm_launch"] = bool(value)
     _save()
@@ -92,6 +102,16 @@ def set_use_piper_tts(value: bool) -> None:
     _save()
 
 
+def set_incident_mode(value: bool) -> None:
+    _state["incident_mode"] = bool(value)
+    _save()
+
+
+def set_compact_mode(value: bool) -> None:
+    _state["compact_mode"] = bool(value)
+    _save()
+
+
 def apply_patch(patch: dict) -> dict:
     if "confirm_launch" in patch:
         set_confirm_launch(bool(patch["confirm_launch"]))
@@ -103,6 +123,10 @@ def apply_patch(patch: dict) -> dict:
         set_wake_word(bool(patch["wake_word"]))
     if "use_piper_tts" in patch:
         set_use_piper_tts(bool(patch["use_piper_tts"]))
+    if "incident_mode" in patch:
+        set_incident_mode(bool(patch["incident_mode"]))
+    if "compact_mode" in patch:
+        set_compact_mode(bool(patch["compact_mode"]))
     return snapshot()
 
 
